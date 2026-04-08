@@ -1,0 +1,13 @@
+{
+  "name": "web-wizard",
+  "version": "1.0.0",
+  "description": "Beginner-friendly MERN app where students can register/login, fill a profile, and book **1 seat** in a library with **100 total seats** (first-come, first-served).",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs"
+}
