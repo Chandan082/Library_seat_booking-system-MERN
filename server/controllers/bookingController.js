@@ -1,95 +1,121 @@
 const Booking = require("../models/Booking");
-const User = require("../models/User");
+const events = require("../data/events");
+const { sendBookingConfirmation } = require("../services/notificationService");
 
-const TOTAL_SEATS = 100;
+function getEventOrThrow(eventId) {
+  const event = events.find((e) => e.id === eventId);
+  if (!event) {
+    const err = new Error("Event not found");
+    err.statusCode = 404;
+    throw err;
+  }
+  return event;
+}
 
-async function getAvailability(_req, res, next) {
+async function getAvailability(req, res, next) {
   try {
-    const bookings = await Booking.find({}, { seatNumber: 1, _id: 0 }).lean();
-    const bookedSeats = new Set(bookings.map((b) => b.seatNumber));
+    const eventId = String(req.query.eventId || "").trim();
+    if (!eventId) {
+      res.status(400);
+      throw new Error("eventId query param is required");
+    }
 
-    const seats = Array.from({ length: TOTAL_SEATS }, (_, i) => {
+    const event = getEventOrThrow(eventId);
+
+    const bookings = await Booking.find(
+      { eventId: event.id },
+      { seatNumber: 1, _id: 0 }
+    ).lean();
+
+    const bookedSeats = new Set(bookings.map((b) => b.seatNumber));
+    const seats = Array.from({ length: event.availableSeats }, (_, i) => {
       const seatNumber = i + 1;
       return { seatNumber, available: !bookedSeats.has(seatNumber) };
     });
 
     res.json({
-      totalSeats: TOTAL_SEATS,
+      eventId: event.id,
+      totalSeats: event.availableSeats,
       bookedCount: bookings.length,
-      full: bookings.length >= TOTAL_SEATS,
+      full: bookings.length >= event.availableSeats,
       seats,
     });
   } catch (err) {
-    next(err);
-  }
-}
-
-async function getMyBooking(req, res, next) {
-  try {
-    const booking = await Booking.findOne({ user: req.user._id }).lean();
-    res.json({ booking: booking || null });
-  } catch (err) {
+    if (err && err.statusCode) res.status(err.statusCode);
     next(err);
   }
 }
 
 async function createBooking(req, res, next) {
   try {
-    const { seatNumber } = req.body;
+    const { eventId, seatNumber, price } = req.body;
+
+    if (!eventId || typeof eventId !== "string") {
+      res.status(400);
+      throw new Error("eventId is required");
+    }
+
+    const event = getEventOrThrow(eventId);
+
     const seat = Number(seatNumber);
-
-    if (!Number.isInteger(seat) || seat < 1 || seat > TOTAL_SEATS) {
+    if (!Number.isInteger(seat) || seat < 1 || seat > event.availableSeats) {
       res.status(400);
-      throw new Error("Seat number must be an integer between 1 and 100");
+      throw new Error(`seatNumber must be an integer between 1 and ${event.availableSeats}`);
     }
 
-    const existingUserBooking = await Booking.findOne({ user: req.user._id }).lean();
-    if (existingUserBooking) {
-      res.status(409);
-      throw new Error("You already have a booking");
-    }
-
-    const bookedCount = await Booking.countDocuments();
-    if (bookedCount >= TOTAL_SEATS) {
-      res.status(409);
-      throw new Error("Library is full");
-    }
-
-    const user = await User.findById(req.user._id).select("-passwordHash");
-    if (!user) {
-      res.status(404);
-      throw new Error("User not found");
-    }
-
-    if (!user.fullName || !user.collegeHostel || !user.roomNumber) {
+    const ticketPrice = Number(price);
+    if (!Number.isFinite(ticketPrice) || ticketPrice < 0) {
       res.status(400);
-      throw new Error("Please complete your profile before booking");
+      throw new Error("price must be a valid number");
+    }
+
+    if (!event.priceOptions.includes(ticketPrice)) {
+      res.status(400);
+      throw new Error(`price must be one of: ${event.priceOptions.join(", ")}`);
     }
 
     try {
       const booking = await Booking.create({
-        user: user._id,
+        userId: req.user._id,
+        eventId: event.id,
         seatNumber: seat,
-        fullName: user.fullName,
-        email: user.email,
-        collegeHostel: user.collegeHostel,
-        roomNumber: user.roomNumber,
+        price: ticketPrice,
+        timestamp: new Date(),
+      });
+
+      // Email (if configured) or simulated SMS/log.
+      sendBookingConfirmation({
+        toEmail: req.user.email,
+        eventName: event.name,
+        eventDate: event.date,
+        seatNumber: seat,
+        price: ticketPrice,
+      }).catch(() => {
+        // Don't fail booking if notification fails.
       });
 
       res.status(201).json({ booking });
     } catch (err) {
-      // Enforce first-come-first-served using unique indexes.
-      // If two users try to book the same seat at the same time, Mongo will reject one.
       if (err && err.code === 11000) {
         res.status(409);
-        return next(new Error("Seat already booked. Please choose another seat."));
+        return next(new Error("Seat already booked for this event (or you already booked this event)."));
       }
       throw err;
     }
+  } catch (err) {
+    if (err && err.statusCode) res.status(err.statusCode);
+    next(err);
+  }
+}
+
+async function getAllBookings(_req, res, next) {
+  try {
+    const bookings = await Booking.find({}).sort({ timestamp: -1 }).lean();
+    res.json({ bookings });
   } catch (err) {
     next(err);
   }
 }
 
-module.exports = { getAvailability, createBooking, getMyBooking };
+module.exports = { getAvailability, createBooking, getAllBookings };
 
