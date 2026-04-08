@@ -166,4 +166,4 @@ Copy the `token` from login response and set header:
 - If you see `"MONGO_URI is missing"`: ensure `server/.env` exists.
 - If you get `Seat already booked`: pick another available seat (first-come, first-served).
 
->>>>>>> 62e7d01 (entire code)
+<!-- >>>>>>> 62e7d01 (entire code) -->
